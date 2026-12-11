@@ -4,4 +4,5 @@
 __pycache__/
 .pytest_cache/
 tests/artifacts/
-/attic/              # old trials kept locally, not shared
+# old trials kept locally, never shared
+/attic/
