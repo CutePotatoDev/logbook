@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Logbook</title>
+<script>
+  // the open tab (overview / log / map) is remembered in this browser
+  (function () {
+    const d = document.documentElement.dataset;
+    const views = ["overview", "log", "map", "spots", "heard"], h = location.hash.slice(1);
+    d.view = views.includes(h) ? h : localStorage.getItem("view") || "overview";
+  })();
+</script>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%223%22 fill=%22%232f6b1f%22/%3E%3Cpath d=%22M5 3v10h6%22 stroke=%22%23fff%22 stroke-width=%222.2%22 fill=%22none%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="station">
+    <span class="station-call" id="stationCall">—</span>
+    <button type="button" class="lb-name" id="lbName" title="Logbooks"></button>
+  </div>
+  <nav class="menu" aria-label="Menu">
+    <button type="button" class="menu-btn" id="openSettings" aria-label="Settings"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M9.4 1l.3 1.8c.4.1.8.3 1.1.5l1.5-1 1.4 1.4-1 1.5c.2.3.4.7.5 1.1L15 6.6v2l-1.8.3c-.1.4-.3.8-.5 1.1l1 1.5-1.4 1.4-1.5-1c-.3.2-.7.4-1.1.5L9.4 15h-2l-.3-1.8c-.4-.1-.8-.3-1.1-.5l-1.5 1-1.4-1.4 1-1.5c-.2-.3-.4-.7-.5-1.1L1 9.4v-2l1.8-.3c.1-.4.3-.8.5-1.1l-1-1.5 1.4-1.4 1.5 1c.3-.2.7-.4 1.1-.5L6.6 1h2.8zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z"/></svg><span class="btn-label"> Settings</span></button>
+  </nav>
+  <form class="quick-add" id="quickAdd" autocomplete="off">
+    <label class="sr-only" for="quickCall">Callsign</label>
+    <input id="quickCall" name="call" placeholder="ly2ab 40 cw 599 579 jonas @kaunas" spellcheck="false" autocomplete="off" enterkeyhint="send" title="A call alone opens the QSO form. Or log the whole QSO in one line, any order after the call: ly2ab 14.074 ft8 -10 -12 jonas @kaunas (band instead of frequency: 40 or 40m)">
+    <button type="submit" class="primary">Add QSO</button>
+  </form>
+  <div class="clock" title="UTC"><span id="utcClock">--:--:--</span> UTC</div>
+</header>
+
+<div class="shell">
+  <section class="center">
+    <nav class="view-tabs" id="viewTabs" role="tablist">
+      <button type="button" role="tab" data-view="overview">Overview</button>
+      <button type="button" role="tab" data-view="log">Log</button>
+      <button type="button" role="tab" data-view="map">Map</button>
+      <button type="button" role="tab" data-view="spots" data-pref="spots" hidden>Spots</button>
+      <button type="button" role="tab" data-view="heard" data-pref="heard" hidden>Heard</button>
+    </nav>
+
+    <div class="overview" id="overview"></div>
+
+    <section class="spotsview" id="spotsView" aria-label="DX cluster spots">
+      <div class="spots-bar">
+        <select id="sBand" aria-label="Band"><option value="">All bands</option></select>
+        <select id="sMode" aria-label="Mode"><option value="">All modes</option><option>CW</option><option>SSB</option><option value="DIGI">Digital</option></select>
+        <label class="check"><input type="checkbox" id="sNeeded"> Needed only</label>
+        <span class="spots-info" id="spotsInfo"></span>
+      </div>
+      <ul class="spots" id="spotList" aria-live="polite"></ul>
+    </section>
+
+    <section class="spotsview heardview" id="heardView" aria-label="Stations that heard me">
+      <div class="spots-bar">
+        <select id="hHours" aria-label="Time"><option value="1">Last hour</option><option value="6">Last 6 hours</option><option value="24">Last 24 hours</option></select>
+        <select id="hBand" aria-label="Band"><option value="">All bands</option></select>
+        <select id="hSort" aria-label="Order"><option value="time">Newest</option><option value="km">Farthest</option><option value="snr">Best signal</option></select>
+        <span class="spots-info" id="heardInfo"></span>
+      </div>
+      <div class="heard-sum" id="heardSum"></div>
+      <ul class="spots heard-list" id="heardList" aria-live="polite"></ul>
+    </section>
+
+    <section class="mapview" id="mapView" aria-label="Map of QSOs">
+      <!-- moved onto the map as Leaflet controls by initMap() -->
+      <form class="map-panel" id="mapPanel" aria-label="Map settings" onsubmit="return false">
+        <select id="mBand" aria-label="Band"><option value="">All bands</option></select>
+        <select id="mMode" aria-label="Mode"><option value="">All modes</option></select>
+        <label class="check" title="Show grid squares"><input type="checkbox" id="mGrids"> Grids</label>
+        <select id="mHeard" data-pref="heard" hidden aria-label="Stations that heard me (PSKReporter)" title="Stations that heard my callsign, from PSKReporter">
+          <option value="">Heard: off</option><option value="1">Heard 1 h</option><option value="6">Heard 6 h</option><option value="24">Heard 24 h</option>
+        </select>
+      </form>
+      <div class="map-info" id="mapInfo">
+        <span id="mapCount"></span>
+        <span id="mapCache" title="OpenStreetMap tiles saved on the logbook server; these areas also work without internet"></span>
+      </div>
+      <div class="map-heard" id="mapHeard" hidden></div>
+      <div class="map-wrap" id="leafletMap" role="region" aria-label="World map of QSOs"></div>
+    </section>
+
+    <section class="filters" aria-label="Filter QSOs">
+      <input type="search" id="fSearch" placeholder="Search: ly OR yl NOT ft8, band:20m"
+        title="Words: all must match (call, name, QTH, country, grid, notes, comment, band, mode)&#10;OR: either · NOT or -word: without · ( ) group · &quot;two words&quot;&#10;Fields: call: name: qth: country: grid: notes: comment: band: mode: cont: state: iota: date:&#10;* wildcard: call:ly* · date:2025-05 = May 2025">
+      <select id="fBand" aria-label="Band"><option value="">All bands</option></select>
+      <select id="fMode" aria-label="Mode"><option value="">All modes</option></select>
+      <label><span class="lbl">From</span> <input type="text" class="date" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" id="fFrom"></label>
+      <label><span class="lbl">To</span> <input type="text" class="date" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" id="fTo"></label>
+      <button type="button" id="fClear">Clear filters</button>
+      <span class="count" id="qsoCount"></span>
+      <span class="export-shown"><span class="lbl">Export these:</span>
+        <a class="button" id="exportShownAdi" download>ADIF</a>
+        <a class="button" id="exportShownCsv" download>CSV</a>
+      </span>
+    </section>
+
+    <main>
+      <table class="log" id="logTable">
+        <thead><tr id="logHead"></tr></thead>   <!-- columns: COLUMNS in app.js, chosen under Columns -->
+        <tbody id="logBody"></tbody>
+      </table>
+      <div class="empty" id="emptyState" hidden></div>
+    </main>
+
+    <footer class="pager">
+      <details class="cols" id="colPick">
+        <summary>Columns</summary>
+        <div class="cols-menu" id="colMenu" role="group" aria-label="Columns shown in the log"></div>
+      </details>
+      <div class="selection" id="selectionBar" hidden>
+        <span id="selCount"></span>
+        <button type="button" id="openSelected">Open</button>
+        <button type="button" class="danger" id="deleteSelected">Delete</button>
+      </div>
+      <div class="pages">
+        <button type="button" id="prevPage" aria-label="Previous page">‹</button>
+        <span id="pageInfo"></span>
+        <button type="button" id="nextPage" aria-label="Next page">›</button>
+        <label class="per-page"><select id="perPage"><option>25</option><option selected>50</option><option>100</option><option>250</option></select> <span>per page</span></label>
+      </div>
+    </footer>
+  </section>
+
+</div>
+
+<!-- QSO editor -->
+<dialog id="qsoDialog" class="sheet">
+  <form id="qsoForm" method="dialog" novalidate>
+    <header class="sheet-head">
+      <h2 id="qsoTitle">New QSO</h2>
+      <button type="button" class="close" data-close aria-label="Close">✕</button>
+    </header>
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="contact" aria-selected="true">Contact</button>
+      <button type="button" role="tab" data-tab="station">My station</button>
+      <button type="button" role="tab" data-tab="qsl">QSL</button>
+    </nav>
+
+    <div class="tab" data-panel="contact">
+      <fieldset>
+        <legend>Contact</legend>
+        <div class="grid qso-grid">
+          <label class="w2">Call <input name="call" required spellcheck="false" class="callsign"></label>
+          <label>Date (UTC) <input name="qso_date" data-flow="skip" type="text" class="date" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off" required></label>
+          <label>Time on <input name="time_on" data-flow="skip" required placeholder="HH:MM" pattern="\d{2}:\d{2}(:\d{2})?"></label>
+          <div class="callinfo" id="callInfo" aria-live="polite" hidden></div>
+          <label class="t3">Freq MHz <input name="freq" inputmode="decimal" placeholder="14.074"></label>
+          <label class="t3">Band <select name="band" data-flow="skip" data-options="bands"><option value="">auto</option></select></label>
+          <label class="t3">Mode <select name="mode" data-options="modes" required></select></label>
+          <label>RST sent <input name="rst_sent"></label>
+          <label>RST rcvd <input name="rst_rcvd"></label>
+          <label>Date off <input name="qso_date_off" data-flow="skip" type="text" class="date" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off"></label>
+          <label>Time off <input name="time_off" data-flow="skip" placeholder="HH:MM"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Station worked</legend>
+        <div class="grid worked-grid">
+          <label class="sw-name">Name <input name="name"></label>
+          <label class="sw-qth">QTH <input name="qth"></label>
+          <label class="sw-grid">Grid <input name="gridsquare" spellcheck="false"></label>
+          <label class="sw-ctry">Country <input name="country"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>Notes</legend>
+        <label class="block"><span class="sr-only">Notes, only in this log</span><input name="notes" placeholder="Only in this log, never uploaded"></label>
+      </fieldset>
+    </div>
+
+    <div class="tab" data-panel="station" hidden>
+      <p class="hint">Filled from the logbook settings. Change it here for this QSO only.</p>
+      <div class="grid">
+        <label>Station call <input name="station_callsign" class="callsign"></label>
+        <label>Operator <input name="operator"></label>
+        <label>My grid <input name="my_gridsquare"></label>
+        <label class="w2">My city <input name="my_city"></label>
+        <label>My country <input name="my_country"></label>
+      </div>
+    </div>
+
+    <div class="tab" data-panel="qsl" hidden>
+      <div class="grid">
+        <label>Card sent <select name="qsl_sent" data-options="qslflag"></select></label>
+        <label>Card rcvd <select name="qsl_rcvd" data-options="qslflag"></select></label>
+        <label>QRZ <select name="qrz_status" data-options="qrzflag"></select></label>
+        <label>QRZ upload date <input name="qrz_upload_date" type="text" class="date" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" autocomplete="off"></label>
+        <label class="w4">Comment <input name="comment" placeholder="Public: uploaded to QRZ with the QSO"></label>
+      </div>
+    </div>
+
+    <p class="form-error" id="qsoError" role="alert" hidden></p>
+    <footer class="sheet-foot">
+      <button type="button" class="danger" id="qsoDelete" hidden>Delete QSO</button>
+      <small class="kbd-hint">Enter: next field · Ctrl+Enter: save</small>
+      <span class="spacer"></span>
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" class="primary" id="qsoSave">Save QSO</button>
+    </footer>
+  </form>
+</dialog>
+
+<!-- Settings: logbook, import, export / QRZ, backups -->
+<dialog id="settingsDialog" class="sheet">
+  <header class="sheet-head">
+    <h2 id="settingsTitle">Settings</h2>
+    <button type="button" class="close" data-close aria-label="Close">✕</button>
+  </header>
+  <nav class="tabs" role="tablist" id="settingsTabs">
+    <button type="button" role="tab" data-tab="logbook" aria-selected="true">Logbook</button>
+    <button type="button" role="tab" data-tab="import">Import</button>
+    <button type="button" role="tab" data-tab="export">Export &amp; QRZ</button>
+    <button type="button" role="tab" data-tab="backups">Backups</button>
+    <button type="button" role="tab" data-tab="online">Online</button>
+  </nav>
+
+  <div class="tab flush" data-panel="logbook">
+    <section class="set" id="lbSet">
+      <h3>Logbooks</h3>
+      <ul class="lb-list" id="lbList"></ul>
+      <div class="row"><span class="k"></span>
+        <div class="v"><button type="button" id="lbNew">New temporary logbook</button><small>for an activation or event</small></div></div>
+      <div class="row" id="lbMergeRow"><span class="k">Merge</span>
+        <div class="v"><select id="lbMergeInto" aria-label="Merge into"></select><button type="button" id="lbMerge">Merge…</button></div></div>
+      <div class="row"><span class="k">On entry</span>
+        <div class="v"><label class="switch"><input type="checkbox" id="prefOthers"> Check other logbooks too</label></div></div>
+    </section>
+    <h3 class="lb-form-h" id="lbFormH">Logbook in use</h3>
+    <form id="lbForm" novalidate>
+      <div class="grid">
+        <label class="w2">Logbook name <input name="name" required placeholder="Home station"></label>
+        <label>Callsign <input name="callsign" required class="callsign"></label>
+        <label>Operator <input name="operator"></label>
+        <label>My name <input name="my_name"></label>
+        <label>Grid <input name="my_gridsquare"></label>
+        <label>City <input name="my_city"></label>
+        <label>Country <input name="my_country"></label>
+      </div>
+      <p class="form-error" id="lbError" role="alert" hidden></p>
+      <footer class="sheet-foot">
+        <button type="button" class="danger" id="lbDelete">Delete logbook</button>
+        <span class="spacer"></span>
+        <button type="submit" class="primary" id="lbSave">Save logbook</button>
+      </footer>
+    </form>
+  </div>
+
+  <div class="tab flush" data-panel="import" hidden>
+    <section class="set">
+      <h3>Import</h3>
+      <div class="row"><span class="k">ADIF file</span>
+        <div class="v"><input type="file" id="adifFile" accept=".adi,.adif,.txt"><small>checked first, saved only after Import</small></div></div>
+      <div id="importResult" class="io-result" hidden></div>
+    </section>
+    <section class="set">
+      <h3>Countries</h3>
+      <div class="row"><span class="k">Country list</span>
+        <div class="v"><b id="ctyInfo"></b><small id="ctyChecked"></small></div></div>
+      <div class="row"><span class="k"></span>
+        <div class="v"><button type="button" id="ctyUpdate">Check for update</button><small>Big CTY from country-files.com: callsign → country, zones</small></div></div>
+    </section>
+  </div>
+
+  <div class="tab flush" data-panel="export" hidden>
+    <section class="set">
+      <h3>QRZ upload</h3>
+      <div class="row"><span class="k">Not uploaded</span><div class="v"><b id="qrzState"></b></div></div>
+      <div class="row"><span class="k">Upload file</span>
+        <div class="v"><button type="button" class="primary" id="qrzDownload">Download</button><button type="button" id="qrzMark" disabled>Mark as uploaded</button></div></div>
+      <div class="row"><span class="k"></span><div class="v"><small>On qrz.com: Logbook → Settings → ADIF Import</small></div></div>
+    </section>
+    <section class="set">
+      <h3>Export</h3>
+      <div class="row"><span class="k">Whole logbook</span>
+        <div class="v"><a class="button" id="exportAllAdi" download>ADIF</a><a class="button" id="exportAllCsv" download>CSV</a><small>some QSOs only: filter the Log, then Export these</small></div></div>
+    </section>
+  </div>
+
+  <div class="tab flush" data-panel="online" hidden>
+    <section class="set">
+      <h3>Online services <small>off: nothing is asked from the internet</small></h3>
+      <div class="row"><span class="k">DX spots</span>
+        <div class="v"><label class="switch"><input type="checkbox" data-pref-switch="spots"> Spots tab</label><small>DX cluster spots from DXSummit, marked new country / new band</small></div></div>
+      <div class="row"><span class="k">Who heard me</span>
+        <div class="v"><label class="switch"><input type="checkbox" data-pref-switch="heard"> Heard tab and map layer</label><small>PSKReporter: sends your callsign only</small></div></div>
+    </section>
+    <section class="set">
+      <h3>WSJT-X <small>QSOs logged in WSJT-X (or JTDX) go into the logbook in use</small></h3>
+      <form id="wsjtxForm" novalidate>
+        <div class="row"><span class="k">Log from WSJT-X</span>
+          <div class="v"><label class="switch"><input type="checkbox" name="enabled"> On</label></div></div>
+        <div class="row"><span class="k">UDP port</span>
+          <div class="v"><input name="port" inputmode="numeric" maxlength="5" class="port"><button type="submit">Save port</button><small>WSJT-X's own default is 2237</small></div></div>
+        <div class="row"><span class="k">Status</span><div class="v"><span class="git-status" id="wsjtxStatus"></span></div></div>
+        <div class="row top"><span class="k">In WSJT-X</span>
+          <div class="v"><small id="wsjtxHow"></small></div></div>
+        <p class="form-error" id="wsjtxError" role="alert" hidden></p>
+      </form>
+    </section>
+  </div>
+
+  <div class="tab flush" data-panel="backups" hidden>
+    <section class="set">
+      <h3>Server copies <small>daily, before import and delete</small></h3>
+      <div class="row top"><span class="k">Latest</span><div class="v"><ul class="backups" id="backupList"></ul></div></div>
+      <div class="row"><span class="k"></span><div class="v"><button type="button" id="backupNow">Back up now</button></div></div>
+    </section>
+    <section class="set">
+      <h3>GitHub <small>hourly when changed, as plain ADIF text</small></h3>
+      <form id="gitForm" novalidate>
+        <div class="row"><span class="k">Backup</span>
+          <div class="v"><label class="switch"><input type="checkbox" name="enabled"> On</label></div></div>
+        <div class="row"><label class="k" for="gitRemote">Repository</label>
+          <div class="v"><input id="gitRemote" name="remote" placeholder="owner/logbook-backup" spellcheck="false" autocomplete="off">
+            <a href="https://github.com/new" target="_blank" rel="noopener">New private repository ↗</a></div></div>
+        <div class="row"><span class="k">Access key</span>
+          <div class="v">
+            <span id="gitKeyNone"><button type="button" id="gitKeyNew">Create access key</button></span>
+            <span id="gitKeyHave" class="key" hidden><input id="gitKey" readonly aria-label="Access key (public part)"><button type="button" id="gitKeyCopy">Copy</button><button type="button" id="gitKeyReplace" title="Make a new key; the old one stops working">New</button></span>
+          </div></div>
+        <div class="row"><span class="k"></span>
+          <div class="v"><small>Add it on GitHub as a deploy key, with “Allow write access”: <a id="gitKeyLink" href="https://docs.github.com/en/authentication/connecting-to-github-with-ssh/managing-deploy-keys#deploy-keys" target="_blank" rel="noopener">Deploy keys ↗</a></small></div></div>
+        <div class="row"><span class="k">Status</span><div class="v"><span class="git-status" id="gitStatus"></span></div></div>
+        <p class="form-error" id="gitError" role="alert" hidden></p>
+        <div class="row"><span class="k"></span>
+          <div class="v"><button type="submit" class="primary" id="gitSave">Save</button><button type="button" id="gitRun">Back up now</button></div></div>
+      </form>
+    </section>
+  </div>
+</dialog>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/static/vendor/leaflet/leaflet.js"></script>
+<script src="/static/osm-cache.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+# local data: logbook database, backups, map tiles, deploy key (never commit)
+/data/
+.venv/
+__pycache__/
+.pytest_cache/
+tests/artifacts/
+/attic/              # old trials kept locally, not shared
